@@ -1,6 +1,8 @@
 """Run from the repository root or in a Kaggle Notebook with S6E12 attached."""
 
+import argparse
 from copy import deepcopy
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 import numpy as np
@@ -10,6 +12,16 @@ from sklearn.metrics import roc_auc_score
 from sklearn.model_selection import StratifiedKFold
 from sklearn.preprocessing import OneHotEncoder, StandardScaler
 from torch import nn
+
+from networks import make_model
+
+
+@dataclass(frozen=True)
+class Config:
+    bins: int
+    dropout: float = 0.20
+    extra: bool = False
+    model: str = "mlp"
 
 
 PLE_COLUMNS = (
@@ -21,7 +33,7 @@ PLE_COLUMNS = (
 )
 SEEDS = (42, 137, 2026)
 # (quantile intervals, dropout). Screen each configuration on the same seed.
-CONFIGS = ((0, 0.15), (8, 0.10), (16, 0.20))
+CONFIGS = (Config(0, 0.15), Config(8, 0.10), Config(16))
 
 
 def data_dir():
@@ -76,10 +88,31 @@ def piecewise(values, fit, bins):
     return np.clip(ramps, 0, 1, out=ramps)
 
 
-def encode(x, fit, bins):
+def extra_features(numeric, fit):
+    """Log-counts and decimal digits. No labels or held-out frequency tables."""
+    columns = []
+    for name, series in numeric.items():
+        train = series.iloc[fit]
+        counts = train.value_counts()
+        freq = series.map(counts).fillna(0).to_numpy(dtype=np.float32)
+        columns.append(np.log1p(freq))
+        if name == "monthly_income":
+            income = np.rint(series.to_numpy()).astype(np.int64)
+            columns.extend([(income // 100) % 10, income % 100])
+        elif (train % 1 != 0).any():
+            # Round to hundredths first, avoiding float truncation of e.g. 8.30.
+            scaled = np.rint(series.to_numpy(dtype=np.float64) * 100).astype(np.int64)
+            columns.extend([scaled // 100, (scaled // 10) % 10, scaled % 10])
+    raw = np.column_stack(columns).astype(np.float32)
+    normalized = StandardScaler().fit(raw[fit]).transform(raw)
+    return np.clip(normalized, -5, 5)
+
+
+def encode(x, fit, config):
     numeric = x.select_dtypes(include="number")
     medians = numeric.iloc[fit].median().fillna(0)
-    values = numeric.fillna(medians).to_numpy(dtype=np.float32)
+    numeric = numeric.fillna(medians)
+    values = numeric.to_numpy(dtype=np.float32)
     scaler = StandardScaler().fit(values[fit])
     blocks = [scaler.transform(values)]
     categories = x.drop(columns=numeric.columns).astype("string").fillna("<missing>")
@@ -89,10 +122,12 @@ def encode(x, fit, bins):
         )
         encoder.fit(categories.iloc[fit])
         blocks.append(encoder.transform(categories))
-    if bins:
+    if config.bins:
         for name in numeric.columns.intersection(PLE_COLUMNS):
             col = values[:, numeric.columns.get_loc(name)]
-            blocks.append(piecewise(col, fit, bins))
+            blocks.append(piecewise(col, fit, config.bins))
+    if config.extra:
+        blocks.append(extra_features(numeric, fit))
     return torch.from_numpy(np.concatenate(blocks, axis=1))
 
 
@@ -100,24 +135,17 @@ def encode(x, fit, bins):
 def predict(model, x):
     model.eval()
     return (
-        torch.cat([model(batch).flatten().sigmoid() for batch in x.split(16384)])
+        torch.cat([model(batch).sigmoid().mean(dim=1) for batch in x.split(8192)])
         .cpu()
         .numpy()
     )
 
 
-def fit_fold(x, y, fit, valid, dropout, seed):
+def fit_fold(x, y, fit, valid, config, seed):
     torch.manual_seed(seed)
-    model = nn.Sequential(
-        nn.Linear(x.shape[1], 128),
-        nn.SiLU(),
-        nn.Dropout(dropout),
-        nn.Linear(128, 64),
-        nn.SiLU(),
-        nn.Dropout(dropout),
-        nn.Linear(64, 1),
-    ).to(x.device)
-    optimizer = torch.optim.AdamW(model.parameters(), lr=0.003, weight_decay=0.01)
+    model = make_model(config.model, x.shape[1], config.dropout).to(x.device)
+    lr = 0.003 if config.model == "mlp" else 0.001
+    optimizer = torch.optim.AdamW(model.parameters(), lr=lr, weight_decay=0.01)
     loss = nn.BCEWithLogitsLoss()
     epochs = 25
     scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=epochs)
@@ -130,8 +158,9 @@ def fit_fold(x, y, fit, valid, dropout, seed):
         order = train_idx[torch.randperm(len(fit), device=x.device)]
         for idx in order.split(4096):
             optimizer.zero_grad(set_to_none=True)
-            logits = model(x[idx]).flatten()
-            loss(logits, target[idx]).backward()
+            logits = model(x[idx])
+            # Each TabM member gets its own loss. Only inference averages probabilities.
+            loss(logits, target[idx].unsqueeze(1).expand_as(logits)).backward()
             optimizer.step()
         scheduler.step()
         pred = predict(model, x_val)
@@ -147,20 +176,91 @@ def fit_fold(x, y, fit, valid, dropout, seed):
 
 
 def cross_validate(x, y, splits, config, seeds, device):
-    bins, dropout = config
     oof = np.empty((len(seeds), len(y)), dtype=np.float64)
     test = np.zeros((len(seeds), len(x) - len(y)), dtype=np.float64)
     for fold, (fit, valid) in enumerate(splits):
-        print(f"bins={bins} dropout={dropout} fold={fold}", flush=True)
-        encoded = encode(x, fit, bins).to(device)
+        print(f"{config} fold={fold}", flush=True)
+        encoded = encode(x, fit, config).to(device)
         for i, seed in enumerate(seeds):
-            oof[i, valid], pred = fit_fold(encoded, y, fit, valid, dropout, seed)
+            oof[i, valid], pred = fit_fold(encoded, y, fit, valid, config, seed)
             test[i] += pred / len(splits)
         del encoded
     return oof, test
 
 
-def main():
+@dataclass
+class Result:
+    name: str
+    auc: float
+    oof: np.ndarray
+    test: np.ndarray
+
+
+def experiment(x, y, splits, device, round2):
+    def score(name, oof, test):
+        auc = roc_auc_score(y, oof)
+        print(f"{name} OOF AUC={auc:.7f}", flush=True)
+        return Result(name, auc, oof, test)
+
+    def run(config, seeds):
+        oof, test = cross_validate(x, y, splits, config, seeds, device)
+        return [
+            score(f"{config} seed={seed}", oof[i], test[i])
+            for i, seed in enumerate(seeds)
+        ]
+
+    def average(name, results):
+        return score(
+            name,
+            np.mean([r.oof for r in results], axis=0),
+            np.mean([r.test for r in results], axis=0),
+        )
+
+    # Screen with a single seed before spending more time on the leading model.
+    configs = (Config(16), Config(32), Config(64)) if round2 else CONFIGS
+    first = {config: run(config, SEEDS[:1])[0] for config in configs}
+    if round2:
+        best_bins = max(first, key=lambda c: first[c].auc)
+        extra = replace(best_bins, extra=True)
+        first[extra] = run(extra, SEEDS[:1])[0]
+        features = max(first, key=lambda c: first[c].auc)
+        for arch in ("resnet", "tabm"):
+            config = replace(features, model=arch)
+            first[config] = run(config, SEEDS[:1])[0]
+
+    candidates = list(first.values())
+
+    def extend(config):
+        additional = run(config, SEEDS[1:])
+        mean = average(f"{config} seeds={SEEDS}", [first[config], *additional])
+        candidates.extend([*additional, mean])
+        return mean
+
+    if round2:
+        # A matched control lets us isolate the gain over round one in this run.
+        control = Config(16)
+        challenger = max((c for c in first if c != control), key=lambda c: first[c].auc)
+        baseline = extend(control)
+        enhanced = extend(challenger)
+        candidates.append(
+            average(f"50% control + 50% {enhanced.name}", [baseline, enhanced])
+        )
+    else:
+        extend(max(first, key=lambda c: first[c].auc))
+
+    selected = max(candidates, key=lambda r: r.auc)
+    if round2:
+        deltas = [
+            roc_auc_score(y[val], selected.oof[val])
+            - roc_auc_score(y[val], baseline.oof[val])
+            for _, val in splits
+        ]
+        print(f"Selected vs control: OOF delta={selected.auc - baseline.auc:+.7f}")
+        print("Fold deltas:", np.round(deltas, 7))
+    return selected
+
+
+def main(round2=False):
     x, y, ids, test_ids = load_data(data_dir())
     ple = x.select_dtypes(include="number").columns.intersection(PLE_COLUMNS)
     if ple.empty:
@@ -176,44 +276,27 @@ def main():
     for k, (_, valid) in enumerate(splits):
         folds[valid] = k
 
-    best_auc = -1.0
-    for config in CONFIGS:
-        oof, test = cross_validate(x, y, splits, config, SEEDS[:1], device)
-        auc = roc_auc_score(y, oof[0])
-        print(f"config={config} seed={SEEDS[0]} OOF AUC={auc:.7f}", flush=True)
-        if auc > best_auc:
-            best_auc, best_config = auc, config
-            best_oof, best_test = oof[0], test[0]
-
-    # Reuse the winning run. Always average the same seed set for OOF and test.
-    more_oof, more_test = cross_validate(x, y, splits, best_config, SEEDS[1:], device)
-    all_oof = np.vstack([best_oof, more_oof])
-    all_test = np.vstack([best_test, more_test])
-    selected = SEEDS[:1]
-    groups = [[i] for i in range(1, len(SEEDS))] + [list(range(len(SEEDS)))]
-    for indices in groups:
-        seeds = tuple(SEEDS[i] for i in indices)
-        pred = all_oof[indices].mean(axis=0)
-        auc = roc_auc_score(y, pred)
-        print(f"config={best_config} seeds={seeds} OOF AUC={auc:.7f}", flush=True)
-        if auc > best_auc:
-            best_auc, selected = auc, seeds
-            best_oof, best_test = pred, all_test[indices].mean(axis=0)
-
-    out = Path("artifacts/mlp")
+    selected = experiment(x, y, splits, device, round2)
+    out = Path("artifacts/round2/mlp" if round2 else "artifacts/mlp")
     out.mkdir(parents=True, exist_ok=True)
-    if not np.isfinite(best_test).all():
-        raise ValueError("Non-finite test predictions")
-    pd.DataFrame({"id": ids, "fold": folds, "pred": best_oof}).to_csv(
+    for pred in (selected.oof, selected.test):
+        if not np.all((pred >= 0) & (pred <= 1)):
+            raise ValueError("Invalid probabilities")
+    pd.DataFrame({"id": ids, "fold": folds, "pred": selected.oof}).to_csv(
         out / "oof.csv", index=False
     )
-    pd.DataFrame({"id": test_ids, "attrition": best_test}).to_csv(
+    pd.DataFrame({"id": test_ids, "attrition": selected.test}).to_csv(
         out / "test.csv", index=False
     )
-    print(
-        f"Selected {best_config} seeds={selected} OOF AUC={best_auc:.7f} -> {out.resolve()}"
-    )
+    print(f"Selected {selected.name} OOF AUC={selected.auc:.7f} -> {out.resolve()}")
+    return selected.auc
 
 
 if __name__ == "__main__":
-    main()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--round2",
+        action="store_true",
+        help="Compare finer ramps, extra features, ResNet and TabM",
+    )
+    main(round2=parser.parse_args().round2)
