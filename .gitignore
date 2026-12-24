@@ -221,3 +221,15 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Kaggle credentials, competition data and local model outputs
+kaggle.json
+.kaggle/
+/data/
+/artifacts/
+/submissions/
+train.csv
+test.csv
+sample_submission.csv
+submission*.csv
+playground-series-s6e12*.zip
