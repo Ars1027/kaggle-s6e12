@@ -232,17 +232,17 @@ def fit_fold(matrix, y, fit, valid, config, seed, max_rounds, early_stopping, de
         n_jobs=-1,
         random_state=seed,
         verbosity=0,
+        callbacks=[
+            xgb.callback.EarlyStopping(
+                rounds=early_stopping, save_best=True, maximize=True
+            )
+        ],
     )
     model.fit(
         matrix[fit],
         y[fit],
         eval_set=[(matrix[valid], y[valid])],
         verbose=False,
-        callbacks=[
-            xgb.callback.EarlyStopping(
-                rounds=early_stopping, save_best=True, maximize=True
-            )
-        ],
     )
     oof = model.predict_proba(matrix[valid])[:, 1]
     test = model.predict_proba(matrix[len(y) :])[:, 1]
