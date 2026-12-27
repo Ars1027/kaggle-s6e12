@@ -5,9 +5,12 @@ Implements Z-TianX's two tasks:
   #5 fold-local frequency, digit and interaction features (chosen by OOF AUC)
 
 Writes paired artifacts/xgb/oof.csv and artifacts/xgb/test.csv.
+On Kaggle the files are also written under /kaggle/working/ so they appear
+directly in the notebook Output panel.
 """
 
 import argparse
+import shutil
 import sys
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -296,6 +299,33 @@ def experiment(x, y, splits, numeric_cols, cat_cols, params, mode, seeds):
     return max(candidates, key=lambda r: r.auc)
 
 
+def save_predictions(out, ids, folds, test_ids, selected):
+    """Write paired prediction CSVs; on Kaggle mirror them into /kaggle/working."""
+    out = Path(out)
+    working = Path("/kaggle/working")
+    if working.is_dir() and not out.is_absolute():
+        out = working / out
+    out.mkdir(parents=True, exist_ok=True)
+    frames = {
+        "oof.csv": pd.DataFrame({"id": ids, "fold": folds, "pred": selected.oof}),
+        "test.csv": pd.DataFrame({"id": test_ids, "attrition": selected.test}),
+    }
+    paths = []
+    for name, frame in frames.items():
+        path = out / name
+        frame.to_csv(path, index=False)
+        print(f"wrote {path} ({path.stat().st_size} bytes)", flush=True)
+        paths.append(path)
+    if working.is_dir():
+        for path in paths:
+            if path.parent.resolve() == working.resolve():
+                continue
+            target = working / path.name
+            shutil.copyfile(path, target)
+            print(f"copied {target} ({target.stat().st_size} bytes)", flush=True)
+    return out, paths
+
+
 def main(
     mode="both",
     device="auto",
@@ -331,17 +361,15 @@ def main(
     for pred in (selected.oof, selected.test):
         if not np.all((pred >= 0) & (pred <= 1)):
             raise ValueError("Invalid probabilities")
-    out = Path(output)
-    out.mkdir(parents=True, exist_ok=True)
-    pd.DataFrame({"id": ids, "fold": folds, "pred": selected.oof}).to_csv(
-        out / "oof.csv", index=False
-    )
-    pd.DataFrame({"id": test_ids, "attrition": selected.test}).to_csv(
-        out / "test.csv", index=False
-    )
+    out, paths = save_predictions(output, ids, folds, test_ids, selected)
     print(
         f"Selected {selected.name} seeds={selected.seeds} "
         f"OOF AUC={selected.auc:.7f} -> {out.resolve()}",
+        flush=True,
+    )
+    print(
+        "Prediction files: "
+        + ", ".join(f"{p} ({p.stat().st_size} bytes)" for p in paths),
         flush=True,
     )
     return selected.auc
