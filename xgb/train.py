@@ -70,6 +70,13 @@ class Result:
     test: np.ndarray
 
 
+def _is_competition_dir(folder):
+    return all(
+        (folder / name).is_file()
+        for name in ("train.csv", "test.csv", "sample_submission.csv")
+    )
+
+
 def data_dir():
     slug = "playground-series-s6e12"
     for folder in (
@@ -77,13 +84,29 @@ def data_dir():
         Path("/kaggle/input/competitions") / slug,
         Path("/kaggle/input") / slug,
     ):
-        if all(
-            (folder / name).is_file()
-            for name in ("train.csv", "test.csv", "sample_submission.csv")
-        ):
+        if _is_competition_dir(folder):
             return folder
+    # Attached competitions may mount under a different slug; locate whichever
+    # directory holds all three official CSVs.
+    matches = []
+    for root in (Path("data"), Path("/kaggle/input")):
+        if root.is_dir():
+            for train_csv in root.rglob("train.csv"):
+                folder = train_csv.parent
+                if _is_competition_dir(folder):
+                    matches.append(folder)
+    if matches:
+        matches.sort(key=lambda p: (slug not in str(p).lower(), len(str(p)), str(p)))
+        return matches[0]
+    kaggle_input = Path("/kaggle/input")
+    listing = (
+        sorted(p.name for p in kaggle_input.glob("*"))
+        if kaggle_input.is_dir()
+        else []
+    )
     raise FileNotFoundError(
-        "Attach playground-series-s6e12 or place the three official CSVs in data/"
+        "Attach playground-series-s6e12 or place the three official CSVs in data/. "
+        f"/kaggle/input contains: {listing}"
     )
 
 
@@ -334,7 +357,9 @@ def main(
     seeds=SEEDS,
     output=Path("artifacts/xgb"),
 ):
-    x, y, ids, test_ids = load_data(data_dir())
+    folder = data_dir()
+    print(f"data folder: {folder}", flush=True)
+    x, y, ids, test_ids = load_data(folder)
     numeric_cols = x.select_dtypes(include="number").columns.tolist()
     cat_cols = [c for c in x.columns if c not in numeric_cols]
     device = resolve_device(device)
