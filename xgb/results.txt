@@ -1,0 +1,68 @@
+cuda | train=699689 test=299867 numeric=20 categorical=7
+extra=False depth=2 mcw=20.0 fold=0
+  seed=42 round=1499 AUC=0.8353370
+extra=False depth=2 mcw=20.0 fold=1
+  seed=42 round=1499 AUC=0.8358647
+extra=False depth=2 mcw=20.0 fold=2
+  seed=42 round=1499 AUC=0.8345969
+extra=False depth=2 mcw=20.0 fold=3
+  seed=42 round=1499 AUC=0.8362321
+extra=False depth=2 mcw=20.0 fold=4
+  seed=42 round=1495 AUC=0.8352614
+extra=False depth=2 mcw=20.0 seeds=(42,) OOF AUC=0.8354555
+extra=False depth=3 mcw=20.0 fold=0
+  seed=42 round=1498 AUC=0.8358489
+extra=False depth=3 mcw=20.0 fold=1
+  seed=42 round=1469 AUC=0.8364539
+extra=False depth=3 mcw=20.0 fold=2
+  seed=42 round=1498 AUC=0.8351883
+extra=False depth=3 mcw=20.0 fold=3
+  seed=42 round=1499 AUC=0.8367349
+extra=False depth=3 mcw=20.0 fold=4
+  seed=42 round=1477 AUC=0.8357862
+extra=False depth=3 mcw=20.0 seeds=(42,) OOF AUC=0.8359976
+extra=False depth=3 mcw=50 fold=0
+  seed=42 round=1499 AUC=0.8359918
+extra=False depth=3 mcw=50 fold=1
+  seed=42 round=1473 AUC=0.8364705
+extra=False depth=3 mcw=50 fold=2
+  seed=42 round=1465 AUC=0.8352389
+extra=False depth=3 mcw=50 fold=3
+  seed=42 round=1499 AUC=0.8367899
+extra=False depth=3 mcw=50 fold=4
+  seed=42 round=1499 AUC=0.8358857
+extra=False depth=3 mcw=50 seeds=(42,) OOF AUC=0.8360696
+Baseline winner: extra=False depth=3 mcw=50 OOF AUC=0.8360696
+extra=True depth=3 mcw=50 fold=0
+  seed=42 round=1499 AUC=0.8361739
+extra=True depth=3 mcw=50 fold=1
+  seed=42 round=1497 AUC=0.8364656
+extra=True depth=3 mcw=50 fold=2
+  seed=42 round=1499 AUC=0.8353822
+extra=True depth=3 mcw=50 fold=3
+  seed=42 round=1498 AUC=0.8369461
+extra=True depth=3 mcw=50 fold=4
+  seed=42 round=1499 AUC=0.8360548
+extra=True depth=3 mcw=50 seeds=(42,) OOF AUC=0.8361979
+extra=True depth=3 mcw=50 fold=0
+  seed=42 round=1499 AUC=0.8361739
+  seed=137 round=1469 AUC=0.8360814
+  seed=2026 round=1494 AUC=0.8361528
+extra=True depth=3 mcw=50 fold=1
+  seed=42 round=1497 AUC=0.8364656
+  seed=137 round=1490 AUC=0.8364581
+  seed=2026 round=1489 AUC=0.8364279
+extra=True depth=3 mcw=50 fold=2
+  seed=42 round=1499 AUC=0.8353822
+  seed=137 round=1482 AUC=0.8353399
+  seed=2026 round=1495 AUC=0.8353420
+extra=True depth=3 mcw=50 fold=3
+  seed=42 round=1498 AUC=0.8369461
+  seed=137 round=1495 AUC=0.8367173
+  seed=2026 round=1498 AUC=0.8368425
+extra=True depth=3 mcw=50 fold=4
+  seed=42 round=1499 AUC=0.8360548
+  seed=137 round=1495 AUC=0.8359858
+  seed=2026 round=1499 AUC=0.8360587
+extra=True depth=3 mcw=50 seeds=(42, 137, 2026) OOF AUC=0.8362228
+Selected extra=True depth=3 mcw=50 seeds=(42, 137, 2026) OOF AUC=0.8362228 -> /kaggle/working/artifacts/xgb
