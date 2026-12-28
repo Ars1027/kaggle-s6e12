@@ -233,3 +233,7 @@ test.csv
 sample_submission.csv
 submission*.csv
 playground-series-s6e12*.zip
+final.csv
+team-v8-cache/
+s6e12-v8-*.zip
+s6e12_team_v8.npz

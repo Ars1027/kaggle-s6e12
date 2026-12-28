@@ -1,0 +1,4 @@
+-r ../mlp/requirements.txt
+-r ../lgbm/requirements.txt
+-r ../xgb/requirements.txt
+torch>=2.4
